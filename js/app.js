@@ -1,4 +1,4 @@
-import { Field, POSITIONS, POS_NAMES, ROLE_INFO, START, dist, miniDiamond } from './field.js';
+import { Field, POSITIONS, POS_NAMES, ROLE_INFO, dist, miniDiamond, shortLabel } from './field.js';
 import { SITUATIONS, CATEGORIES, PHILOSOPHY, TIPS } from './situations.js';
 import { DECISIONS, DECISION_CATS } from './decisions.js';
 
@@ -10,7 +10,7 @@ const KEY = 'baseball-iq-v1';
 function load() {
   try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; }
 }
-const store = Object.assign({ pos: 'ANY', jobs: {}, dec: {}, best: 0, rounds: 0 }, load());
+const store = Object.assign({ pos: 'ANY', jobs: {}, dec: {}, best: 0, rounds: 0, slow: false, labels: true }, load());
 function save() { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch { /* private mode */ } }
 function record(bucket, key, ok) {
   const r = store[bucket][key] || (store[bucket][key] = { s: 0, c: 0 });
@@ -31,6 +31,7 @@ const runnersText = (r) => {
   const n = { '1B': '1st', '2B': '2nd', '3B': '3rd' };
   return (r.length === 1 ? 'Runner on ' : 'Runners on ') + r.map((b) => n[b]).join(' & ');
 };
+const speed = () => (store.slow ? 0.4 : 1);
 const roleDot = (role) => `<i style="background:${ROLE_INFO[role].color}"></i>`;
 
 function weightedPick(items, weightFn, n) {
@@ -63,6 +64,7 @@ function route() {
   if (page === 'playbook' && arg) renderSituation(arg);
   else if (page === 'playbook') renderPlaybook();
   else if (page === 'stats') renderStats();
+  else if (page === 'matrix') renderMatrix();
   else if (page === 'quiz') renderQuiz(arg || 'mixed');
   else renderHome();
 }
@@ -442,6 +444,10 @@ function renderSituation(id) {
           <h2>${esc(sit.title)}</h2>
         </div>
         <div class="field-wrap"><button class="btn small primary replay">▶ Play</button></div>
+        <div class="field-controls">
+          <button class="btn small ghost toggle slow" aria-pressed="${store.slow}">🐢 Slow-mo</button>
+          <button class="btn small ghost toggle labels" aria-pressed="${store.labels}">🏷 Labels</button>
+        </div>
         <div class="legend">${Object.values(ROLE_INFO).map((r) => `<span><i style="background:${r.color}"></i>${r.label}</span>`).join('')}</div>
         ${sit.tip ? `<p class="tip" style="border-left:3px solid var(--accent);padding-left:10px;color:var(--muted)">${esc(sit.tip)}</p>` : ''}
       </div>
@@ -474,8 +480,51 @@ function renderSituation(id) {
     rows[p] = r;
     jobsEl.appendChild(r);
   }
-  el.querySelector('.replay').addEventListener('click', () => { reset(); field.play('full'); });
-  setTimeout(() => field.play('full'), 350);
+  const run = () => { reset(); field.play('full', speed()); };
+  el.querySelector('.replay').addEventListener('click', run);
+  el.querySelector('.slow').addEventListener('click', (e) => {
+    store.slow = !store.slow; save(); e.currentTarget.setAttribute('aria-pressed', store.slow); run();
+  });
+  el.querySelector('.labels').addEventListener('click', (e) => {
+    store.labels = !store.labels; save(); e.currentTarget.setAttribute('aria-pressed', store.labels);
+    field.showLabels = store.labels;
+    if (store.labels) { if (!field.playing) field.drawLabels(); } else field.layers.labels.innerHTML = '';
+  });
+  field.showLabels = store.labels;
+  setTimeout(() => field.play('full', speed()), 350);
+}
+
+// ───────── cheat sheet (matrix) ─────────
+function renderMatrix() {
+  const my = store.pos !== 'ANY' ? store.pos : null;
+  const el = h(`<div>
+    <div class="pb-head">
+      <div><span class="eyebrow">Every play · every position</span><h1>Cheat sheet</h1></div>
+      <div class="chips" role="group" aria-label="Highlight position">
+        <button class="chip" data-pos="ANY">All</button>
+        ${POSITIONS.map((p) => `<button class="chip" data-pos="${p}">${p}</button>`).join('')}
+      </div>
+    </div>
+    <p class="muted" style="margin-top:-6px">Tap a play to watch it. ${my ? `The <b style="color:var(--text)">${POS_NAMES[my]}</b> column is highlighted.` : 'Pick a position to highlight its column.'}</p>
+    <div class="legend" style="margin-bottom:12px">${Object.values(ROLE_INFO).map((r) => `<span><i style="background:${r.color}"></i>${r.label}</span>`).join('')}</div>
+    <div class="matrix-wrap">
+      <table class="matrix">
+        <thead><tr><th class="sticky">Play</th>${POSITIONS.map((p) => `<th class="${p === my ? 'mine' : ''}">${p}</th>`).join('')}</tr></thead>
+        <tbody>${CATEGORIES.map((c) => `<tr class="cat-row"><td class="sticky" colspan="1">${esc(c.name)}</td><td colspan="9"></td></tr>
+          ${SITUATIONS.filter((s) => s.cat === c.id).map((s) => `<tr data-id="${s.id}">
+            <td class="sticky"><b>${esc(s.title)}</b><span>${esc(s.runnersLabel)}${s.outsLabel ? ' · ' + esc(s.outsLabel) : ''}</span></td>
+            ${POSITIONS.map((p) => { const j = s.jobs[p]; return `<td class="${p === my ? 'mine' : ''}" title="${esc(POS_NAMES[p] + ': ' + j.text)}"><span class="cell" style="--c:${ROLE_INFO[j.role].color}">${esc(shortLabel(s, p))}</span></td>`; }).join('')}
+          </tr>`).join('')}`).join('')}
+        </tbody>
+      </table>
+    </div>
+  </div>`);
+  el.querySelectorAll('.chip').forEach((c) => {
+    c.setAttribute('aria-pressed', String(c.dataset.pos === store.pos));
+    c.addEventListener('click', () => { store.pos = c.dataset.pos; save(); route(); });
+  });
+  el.querySelectorAll('tr[data-id]').forEach((tr) => tr.addEventListener('click', () => { location.hash = '#/playbook/' + tr.dataset.id; }));
+  view.appendChild(el);
 }
 
 // ───────── stats ─────────

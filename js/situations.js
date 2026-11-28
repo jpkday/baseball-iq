@@ -360,8 +360,8 @@ export const SITUATIONS = [
       C: C_GUARD,
       '1B': COVER('1B'),
       '2B': COVER('2B'),
-      SS: j('field', ['near', 'ball', 16, 4], 'Chase the pop-up. Catch it unless the left fielder calls you off.'),
-      '3B': j('field', ['near', 'ball', 8, 16], 'Chase the pop-up. Catch it unless an outfielder or the shortstop calls you off.'),
+      SS: j('field', ['near', 'ball', 28, 2], 'Chase the pop-up. Catch it unless the left fielder calls you off.'),
+      '3B': j('field', ['near', 'ball', 12, 27], 'Chase the pop-up. Catch it unless an outfielder or the shortstop calls you off.'),
       LF: j('field', 'ball', 'Come in hard, call it loud and catch it. You have priority, since you\'re running in.'),
       CF: j('backup', ['pt', 200, 224], 'Back up second base.'),
       RF: j('backup', ['bk', '1B', '2B', 28], 'Back up first base.'),
@@ -374,8 +374,8 @@ export const SITUATIONS = [
     jobs: {
       P: j('cut', ['pt', 240, 332], 'Go to the cut-off spot near first, out of the runner\'s path.'),
       C: C_GUARD,
-      '1B': j('field', ['near', 'ball', -8, 16], 'Chase the pop-up. Catch it unless an outfielder or the second baseman calls you off.'),
-      '2B': j('field', ['near', 'ball', -16, 4], 'Chase the pop-up. Catch it unless the right fielder calls you off.'),
+      '1B': j('field', ['near', 'ball', -12, 27], 'Chase the pop-up. Catch it unless an outfielder or the second baseman calls you off.'),
+      '2B': j('field', ['near', 'ball', -28, 2], 'Chase the pop-up. Catch it unless the right fielder calls you off.'),
       SS: j('cover', ['near', '2B', -3, 2], 'Cover second so the runner on first can\'t move up.'),
       '3B': COVER('3B'),
       LF: j('backup', ['near', '3B', -18, -12], 'Come in and back up third.'),
@@ -474,8 +474,8 @@ export const SITUATIONS = [
       C: j('cover', ['near', 'H', 0, 6], 'Stay home and guard the plate.'),
       '1B': j('cover', ['near', '1B', -3, -3], 'Stay at first, watch the runner and call out what he does.'),
       '2B': COVER('2B'),
-      SS: j('field', ['near', 'ball', 16, 4], 'Chase it and call for it, but back off if the left fielder calls you off.'),
-      '3B': j('field', ['near', 'ball', 8, 16], 'Chase it and call for it, but back off if an outfielder or SS calls you off.'),
+      SS: j('field', ['near', 'ball', 28, 2], 'Chase it and call for it, but back off if the left fielder calls you off.'),
+      '3B': j('field', ['near', 'ball', 12, 27], 'Chase it and call for it, but back off if an outfielder or SS calls you off.'),
       LF: j('field', 'ball', 'Charge in and call it loud. You have priority.'),
       CF: j('backup', ['toward', 'ball', 0.35], 'Move in toward the infield to back up.'),
       RF: j('backup', ['toward', '2B', 0.4], 'Move in toward the infield to back up.'),
@@ -489,8 +489,8 @@ export const SITUATIONS = [
       P: j('cover', ['near', '2B', 0, 3], 'Cover second, since both middle infielders are chasing. Be ready if the runner tries to move up.'),
       C: j('cover', ['near', 'H', 0, 6], 'Stay home and guard the plate.'),
       '1B': j('cover', ['near', '1B', -3, -3], 'Stay at first, watch the runner and call out what he does.'),
-      '2B': j('field', ['near', 'ball', 14, 10], 'Chase it and call for it, but back off if the center fielder calls you off.'),
-      SS: j('field', ['near', 'ball', -14, 10], 'Chase it and call for it, but back off if the center fielder calls you off.'),
+      '2B': j('field', ['near', 'ball', 27, 8], 'Chase it and call for it, but back off if the center fielder calls you off.'),
+      SS: j('field', ['near', 'ball', -27, 8], 'Chase it and call for it, but back off if the center fielder calls you off.'),
       '3B': COVER('3B'),
       LF: j('backup', ['toward', 'ball', 0.4], 'Move in toward the ball in case you\'re needed.'),
       CF: j('field', 'ball', 'Charge in and call it loud. You have priority over everyone.'),
@@ -504,8 +504,8 @@ export const SITUATIONS = [
     jobs: {
       P: j('cover', ['near', '1B', -3, -3], 'Cover first, since the first baseman is chasing. Watch the runner and call out what he does.'),
       C: j('cover', ['near', 'H', 0, 6], 'Stay home and guard the plate.'),
-      '1B': j('field', ['near', 'ball', -8, 16], 'Chase it and call for it, but back off if an outfielder or 2B calls you off.'),
-      '2B': j('field', ['near', 'ball', -16, 4], 'Chase it and call for it, but back off if the right fielder calls you off.'),
+      '1B': j('field', ['near', 'ball', -12, 27], 'Chase it and call for it, but back off if an outfielder or 2B calls you off.'),
+      '2B': j('field', ['near', 'ball', -28, 2], 'Chase it and call for it, but back off if the right fielder calls you off.'),
       SS: j('cover', ['near', '2B', -3, 2], 'Cover second and be ready for a play.'),
       '3B': COVER('3B'),
       LF: j('backup', ['pt', 150, 252], 'Move toward the shortstop spot to back up a throw to third.'),
@@ -597,3 +597,24 @@ export const TIPS = [
   'Outfielders: get to the ball fast and get it to an infielder fast.',
   'Talk! Catchers especially: take charge and be loud.',
 ];
+
+// Short field tags where the auto-generated one would be vague (see shortLabel in field.js).
+const LABELS = {
+  s1: { P: 'Backs up 2B' }, s2: { P: 'Backs up 2B' },
+  s4: { P: 'Backs up 3B/home' }, s5: { P: 'Backs up 3B/home' }, s6: { P: 'Backs up 3B/home' },
+  s11: { P: 'Backs up 3B/home' }, s12: { P: 'Backs up 3B/home' },
+  x2: { SS: 'Relay to 2B' },
+  x4: { '1B': 'Trailer', SS: 'Reads 2B' },
+  x5: { '2B': 'Trailer' },
+  x6: { P: 'Backs up 3B/home', '2B': 'Trailer' },
+  x7: { P: 'Backs up 3B/home', SS: '2nd relay' },
+  x8: { P: 'Backs up 3B/home', '1B': 'Trailer', SS: 'Reads the play' },
+  f1: { CF: 'Backs up 2B' }, f2: { CF: 'Backs up 2B' }, f3: { CF: 'Backs up 2B' }, f4: { CF: 'Backs up 2B' },
+  f5: { RF: 'Backs up 2B' }, f6: { '2B': 'Holds runner' }, f7: { '2B': 'Holds runner' },
+  p1: { '1B': 'Watches runner' }, p2: { '1B': 'Watches runner' },
+  b1: { C: 'Calls the throw' }, b2: { C: 'Calls the throw' }, b3: { C: 'Calls the throw' },
+  b4: { P: 'Pickoff throw', '1B': 'Fake charge', '3B': 'Fake charge', SS: 'Fake break', LF: 'Backs up CF', RF: 'Backs up CF', CF: 'Backs up 2B' },
+};
+for (const s of SITUATIONS) {
+  for (const [pos, label] of Object.entries(LABELS[s.id] || {})) s.jobs[pos] = { ...s.jobs[pos], label };
+}

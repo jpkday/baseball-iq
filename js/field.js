@@ -112,7 +112,9 @@ export class Field {
       runners: el('g', {}, this.svg),
       fielders: el('g', {}, this.svg),
       ball: el('g', {}, this.svg),
+      labels: el('g', {}, this.svg),
     };
+    this.showLabels = true;
     this.svg.addEventListener('click', (e) => {
       if (!this.onTap || !this.tapEnabled) return;
       const p = this.toSvg(e);
@@ -192,13 +194,13 @@ export class Field {
     // runners
     this.runnerEls = (sit.runners || []).map((b) => {
       const g = el('g', { class: 'runner' }, this.layers.runners);
-      el('circle', { r: 5.5 }, g);
+      el('circle', { r: 6.5 }, g);
       g.setAttribute('transform', `translate(${BAGS[b][0] + 4},${BAGS[b][1] - 5})`);
       return { g, base: b };
     });
     // batter
     const bg = el('g', { class: 'runner batter' }, this.layers.runners);
-    el('circle', { r: 5.5 }, bg);
+    el('circle', { r: 6.5 }, bg);
     bg.setAttribute('transform', `translate(${BAGS.H[0] - 9},${BAGS.H[1] - 2})`);
     this.batterEl = { g: bg, base: 'H' };
 
@@ -207,9 +209,9 @@ export class Field {
     for (const p of POSITIONS) {
       const isYou = p === you;
       const g = el('g', { class: 'fielder' + (isYou ? ' you' : '') + (dim && !isYou ? ' dim' : ''), tabindex: 0, 'data-pos': p }, this.layers.fielders);
-      if (isYou) el('circle', { r: 14, class: 'you-ring' }, g);
-      el('circle', { r: 10, class: 'f-body', fill: 'var(--fielder)' }, g);
-      el('text', { y: 3.6, 'text-anchor': 'middle', class: 'f-label' }, g).textContent = p;
+      if (isYou) el('circle', { r: 17, class: 'you-ring' }, g);
+      el('circle', { r: 12.5, class: 'f-body', fill: 'var(--fielder)' }, g);
+      el('text', { y: 3.8, 'text-anchor': 'middle', class: 'f-label' }, g).textContent = p;
       g.setAttribute('transform', `translate(${START[p]})`);
       g.addEventListener('click', (e) => { if (this.onPick && !this.tapEnabled) { e.stopPropagation(); this.onPick(p); } });
       g.addEventListener('keydown', (e) => { if (e.key === 'Enter' && this.onPick) this.onPick(p); });
@@ -332,16 +334,89 @@ export class Field {
         }
 
         if (t < total) self.raf = requestAnimationFrame(frame);
-        else { self.playing = false; resolve(); }
+        else {
+          self.playing = false;
+          if (full && self.showLabels) self.drawLabels();
+          resolve();
+        }
       }
       self.raf = requestAnimationFrame(frame);
     });
+  }
+
+  // Role tags under each fielder's end spot, nudged so they don't overlap.
+  drawLabels() {
+    const L = this.layers.labels;
+    L.innerHTML = '';
+    // tags scale up on small screens so they stay readable
+    const k = Math.min(1.4, Math.max(1, 560 / (this.svg.clientWidth || 560)));
+    const fs = 7.6 * k, th = 11.5 * k;
+    // boxes are {x (center), y (center), w, h}
+    const hit = (a, b) => Math.abs(a.x - b.x) < (a.w + b.w) / 2 + 1.5 && Math.abs(a.y - b.y) < (a.h + b.h) / 2 + 1;
+    const circles = POSITIONS.map((p) => ({ p, x: this.targets[p][0], y: this.targets[p][1], w: 25, h: 25 }));
+    const placed = [];
+    const order = POSITIONS.slice().sort((a, b) => this.targets[a][1] - this.targets[b][1]);
+    for (const p of order) {
+      const txt = shortLabel(this.sit, p);
+      if (!txt) continue;
+      const w = (txt.length * 4.7 + 9) * k;
+      const [cx, cy] = this.targets[p];
+      const cands = [[0, 13 + th / 2], [0, -13 - th / 2], [13 + w / 2, 0], [-13 - w / 2, 0],
+        [0, 15 + th * 1.5], [0, -15 - th * 1.5], [13 + w / 2, th], [-13 - w / 2, th]];
+      let best = null, bestScore = Infinity;
+      for (const [dx, dy] of cands) {
+        const box = { x: Math.min(398 - w / 2, Math.max(w / 2 + 2, cx + dx)), y: Math.min(424 - th / 2, cy + dy), w, h: th };
+        const score = placed.filter((q) => hit(q, box)).length * 2 + circles.filter((c) => c.p !== p && hit(c, box)).length;
+        if (score < bestScore) { best = box; bestScore = score; }
+        if (score === 0) break;
+      }
+      placed.push(best);
+      const g = el('g', { class: 'f-tag' + (p === this.you ? ' you' : '') }, L);
+      el('rect', { x: best.x - w / 2, y: best.y - th / 2, width: w, height: th, rx: th / 2, fill: ROLE_INFO[this.sit.jobs[p].role].color }, g);
+      el('text', { x: best.x, y: best.y + fs * 0.36, 'text-anchor': 'middle', style: `font-size:${fs}px` }, g).textContent = txt;
+    }
   }
 
   // Jump to the end state without animating.
   showEnd() {
     cancelAnimationFrame(this.raf);
     this.play('full', 1000);
+  }
+}
+
+// Short tag for a fielder's job, e.g. "Cut-off to 3B", "Backs up LF". Jobs can override with .label
+const BN = { '1B': '1B', '2B': '2B', '3B': '3B', H: 'home' };
+export function shortLabel(sit, pos) {
+  const j = sit.jobs[pos];
+  if (j.label) return j.label;
+  const to = j.to;
+  const kind = Array.isArray(to) ? to[0] : to;
+  const baseOf = () => (kind === 'near' || kind === 'bk' ? to[1] : BN[to] ? to : null);
+  switch (j.role) {
+    case 'field':
+      if (to === 'ball') return sit.kind === 'bunt' ? 'Fields bunt' : sit.kind === 'fly' || sit.kind === 'pop' ? 'Catches it' : 'Fields it';
+      return sit.kind === 'bunt' ? 'Charges' : 'Chases it';
+    case 'cut':
+      if (kind === 'cut') return (to[2] > 0.52 ? 'Relay to ' : 'Cut-off to ') + BN[to[1]];
+      return 'Cut-off';
+    case 'cover': {
+      const b = baseOf();
+      if (b === 'H') return pos === 'C' ? 'Guards home' : 'Covers home';
+      if (b && BN[b]) return 'Covers ' + b;
+      if (kind === 'mid') return 'Trails runner';
+      if (kind === 'toward' && BN[to[1]]) return 'Covers ' + BN[to[1]];
+      return 'Covers';
+    }
+    case 'backup': {
+      const b = baseOf();
+      if (b && BN[b]) return 'Backs up ' + BN[b];
+      if (kind === 'bkf') {
+        const f = POSITIONS.find((p) => sit.jobs[p].role === 'field' && sit.jobs[p].to === 'ball');
+        return f ? 'Backs up ' + f : 'Backs up';
+      }
+      return 'Backs up';
+    }
+    default: return ROLE_INFO[j.role].label;
   }
 }
 
