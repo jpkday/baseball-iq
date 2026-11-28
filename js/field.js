@@ -169,6 +169,12 @@ export class Field {
   clear() {
     cancelAnimationFrame(this.raf);
     for (const k in this.layers) this.layers[k].innerHTML = '';
+    this.labelsOn = false;
+    this.focused = null;
+    this.tl = null;
+    this.t = 0;
+    this.playing = false;
+    if (this._resolve) { const r = this._resolve; this._resolve = null; r(); }
     this.fielderEls = {};
     this.runnerEls = [];
   }
@@ -236,6 +242,18 @@ export class Field {
     for (const p of POSITIONS) this.fielderEls[p].classList.toggle('selected', p === pos);
   }
 
+  // Isolate one player: everyone else dims (pos = null shows the whole team).
+  focus(pos) {
+    for (const p of POSITIONS) {
+      this.fielderEls[p].classList.toggle('selected', p === pos);
+      const dim = !!pos && p !== pos && p !== this.you;
+      this.fielderEls[p].classList.toggle('dim', dim);
+      this.trailEls[p].classList.toggle('dim', dim);
+    }
+    this.layers.labels.querySelectorAll('.f-tag').forEach((g) => g.classList.toggle('dim', !!pos && g.dataset.pos !== pos));
+    this.focused = pos;
+  }
+
   mark(p, cls = 'tap-mark') {
     const g = el('g', { class: cls, transform: `translate(${p})` }, this.layers.marks);
     el('circle', { r: 7 }, g);
@@ -247,17 +265,15 @@ export class Field {
     el('circle', { cx: p[0], cy: p[1], r: 9, class: 'target-ring' }, this.layers.marks);
   }
 
-  // Animate. mode: 'hit' = only ball off the bat (fielders frozen), 'full' = the whole play.
-  play(mode = 'full', speed = 1) {
-    cancelAnimationFrame(this.raf);
+  // ── timeline ──
+  // mode: 'hit' = only the ball off the bat (fielders frozen), 'full' = the whole play.
+  buildTimeline(mode = 'full') {
     const sit = this.sit;
+    const full = mode === 'full';
     const kind = sit.kind || 'ground';
     const hitDur = { bunt: 500, ground: 900, line: 750, fly: 1300, pop: 1300, none: 0 }[kind] ?? 900;
     const ballStart = sit.ballFrom ? point(sit.ballFrom, sit) : [BAGS.H[0], BAGS.H[1] - 4];
     const moveStart = 150, moveDur = 1700;
-    const full = mode === 'full';
-
-    // throw chain: ball goes from fielder (at ball spot) to each listed position's target
     const chain = [];
     if (full && sit.throws) {
       let t0 = Math.max(hitDur, 1400) + 250;
@@ -265,83 +281,122 @@ export class Field {
       for (const step of sit.throws) {
         // throw steps name a fielder (their end spot) or a bag ('H', or 'bag:2B')
         const to = this.targets[step] || point(step.replace('bag:', ''), sit);
-        const d = dist(from, to);
-        const dur = Math.max(280, d * 3.2);
+        const dur = Math.max(280, dist(from, to) * 3.2);
         chain.push({ from, to, t0, t1: t0 + dur });
         from = to; t0 += dur + 120;
       }
     }
-    const throwEnd = chain.length ? chain[chain.length - 1].t1 : hitDur;
-
-    // runner routes
-    const adv = full ? sit.advance || [] : [];
     const routes = [];
-    for (const [from, to] of adv) {
+    for (const [from, to] of full ? sit.advance || [] : []) {
       const r = from === 'H' ? this.batterEl : this.runnerEls.find((x) => x.base === from);
       if (!r) continue;
       const route = runnerRoute(from, to).map((b, i) => (i === 0 ? [b[0] + (from === 'H' ? -9 : 4), b[1] - 5] : [b[0] + 4, b[1] - 5]));
       routes.push({ r, route, dur: (route.length - 1) * 800 });
     }
-
+    const throwEnd = chain.length ? chain[chain.length - 1].t1 : hitDur;
     const total = full ? Math.max(moveStart + moveDur, throwEnd, ...routes.map((x) => x.dur + 100)) + 200 : hitDur + 50;
-    const self = this;
-    const t0 = performance.now();
+    const phases = full ? [
+      { label: 'Ball in play', t: 0 },
+      { label: 'Read & react', t: Math.min(hitDur, 900) },
+      ...(chain.length ? [{ label: 'The throw', t: chain[0].t0 }] : []),
+      { label: 'Play over', t: total },
+    ] : [];
+    this.tl = { mode, full, kind, hitDur, ballStart, moveStart, moveDur, chain, routes, total, phases };
+    return this.tl;
+  }
+
+  phaseAt(t) {
+    const ph = this.tl?.phases || [];
+    let k = 0;
+    for (let i = 0; i < ph.length; i++) if (t >= ph[i].t - 1) k = i;
+    return k;
+  }
+
+  // Draw the state of the play at time t (ms).
+  renderAt(t) {
+    const { full, kind, hitDur, ballStart, moveStart, moveDur, chain, routes, total } = this.tl;
+    const sit = this.sit;
+    let bp, lift = 0;
+    if (t < hitDur || !chain.length) {
+      const p = clamp01(t / (hitDur || 1));
+      bp = lerp(ballStart, sit.ball, kind === 'ground' || kind === 'bunt' ? ease(p) : p);
+      if (kind === 'fly' || kind === 'pop') lift = Math.sin(Math.PI * p) * (kind === 'pop' ? 1.6 : 1.2);
+      if (kind === 'line') lift = Math.sin(Math.PI * p) * 0.3;
+    } else {
+      bp = sit.ball;
+      for (const c of chain) if (t >= c.t0) bp = lerp(c.from, c.to, clamp01((t - c.t0) / (c.t1 - c.t0)));
+    }
+    this.ballEl.setAttribute('cx', bp[0]);
+    this.ballEl.setAttribute('cy', bp[1] - lift * 18);
+    this.ballEl.setAttribute('r', 3.6 * (1 + lift * 0.6));
+    this.ballShadow.setAttribute('cx', bp[0]);
+    this.ballShadow.setAttribute('cy', bp[1] + 1);
+    this.ballShadow.setAttribute('opacity', lift > 0.05 ? 0.5 : 0);
+    if (!full) return;
+
+    const mp = ease((t - moveStart) / moveDur);
+    for (const p of POSITIONS) {
+      const pos = lerp(START[p], this.targets[p], mp);
+      this.fielderEls[p].setAttribute('transform', `translate(${pos})`);
+      const tr = this.trailEls[p];
+      tr.setAttribute('x2', pos[0]); tr.setAttribute('y2', pos[1]);
+      tr.setAttribute('opacity', dist(START[p], this.targets[p]) > 8 && t > moveStart ? 0.9 : 0);
+    }
+    for (const { r, route, dur } of routes) r.g.setAttribute('transform', `translate(${along(route, ease((t - 100) / dur))})`);
+    this.layers.throws.innerHTML = '';
+    for (const c of chain) {
+      if (t < c.t0) continue;
+      const end = lerp(c.from, c.to, clamp01((t - c.t0) / (c.t1 - c.t0)));
+      el('line', { x1: c.from[0], y1: c.from[1], x2: end[0], y2: end[1], class: 'throw-line' }, this.layers.throws);
+    }
+    const done = t >= total - 1;
+    if (done && this.showLabels && !this.labelsOn) { this.drawLabels(); this.labelsOn = true; }
+    if (!done && this.labelsOn) { this.layers.labels.innerHTML = ''; this.labelsOn = false; }
+  }
+
+  // Animate from the start. Resolves when the play finishes (or is paused).
+  play(mode = 'full', speed = 1) {
+    this.buildTimeline(mode);
+    this.t = 0;
+    this.speed = speed;
+    return this.resume();
+  }
+
+  resume() {
+    if (!this.tl) this.buildTimeline('full');
+    this.pause(true);
+    if (this.t >= this.tl.total) this.t = 0;
     this.playing = true;
-
+    let last = performance.now();
     return new Promise((resolve) => {
-      function frame(now) {
-        const t = (now - t0) * speed;
-        // ball
-        let bp, lift = 0;
-        if (t < hitDur || !chain.length) {
-          const p = clamp01(t / (hitDur || 1));
-          bp = lerp(ballStart, sit.ball, kind === 'ground' || kind === 'bunt' ? ease(p) : p);
-          if (kind === 'fly' || kind === 'pop') lift = Math.sin(Math.PI * p) * (kind === 'pop' ? 1.6 : 1.2);
-          if (kind === 'line') lift = Math.sin(Math.PI * p) * 0.3;
-        } else {
-          bp = sit.ball;
-          for (const c of chain) {
-            if (t >= c.t0) bp = lerp(c.from, c.to, clamp01((t - c.t0) / (c.t1 - c.t0)));
-          }
-        }
-        self.ballEl.setAttribute('cx', bp[0]);
-        self.ballEl.setAttribute('cy', bp[1] - lift * 18);
-        self.ballEl.setAttribute('r', 3.2 * (1 + lift * 0.6));
-        self.ballShadow.setAttribute('cx', bp[0]);
-        self.ballShadow.setAttribute('cy', bp[1] + 1);
-        self.ballShadow.setAttribute('opacity', lift > 0.05 ? 0.5 : 0);
-
-        if (full) {
-          const mp = ease((t - moveStart) / moveDur);
-          for (const p of POSITIONS) {
-            const pos = lerp(START[p], self.targets[p], mp);
-            self.fielderEls[p].setAttribute('transform', `translate(${pos})`);
-            const tr = self.trailEls[p];
-            tr.setAttribute('x2', pos[0]); tr.setAttribute('y2', pos[1]);
-            tr.setAttribute('opacity', dist(START[p], self.targets[p]) > 8 ? 0.85 : 0);
-          }
-          for (const { r, route, dur } of routes) {
-            const pos = along(route, ease((t - 100) / dur));
-            r.g.setAttribute('transform', `translate(${pos})`);
-          }
-          // throw lines
-          self.layers.throws.innerHTML = '';
-          for (const c of chain) {
-            if (t < c.t0) continue;
-            const end = lerp(c.from, c.to, clamp01((t - c.t0) / (c.t1 - c.t0)));
-            el('line', { x1: c.from[0], y1: c.from[1], x2: end[0], y2: end[1], class: 'throw-line' }, self.layers.throws);
-          }
-        }
-
-        if (t < total) self.raf = requestAnimationFrame(frame);
-        else {
-          self.playing = false;
-          if (full && self.showLabels) self.drawLabels();
-          resolve();
-        }
-      }
-      self.raf = requestAnimationFrame(frame);
+      this._resolve = resolve;
+      const frame = (now) => {
+        this.t = Math.min(this.tl.total, this.t + (now - last) * (this.speed || 1));
+        last = now;
+        this.renderAt(this.t);
+        const done = this.t >= this.tl.total;
+        this.onTick?.(this.t, this.tl, this.playing && !done);
+        if (!done) this.raf = requestAnimationFrame(frame);
+        else { this.playing = false; this.onTick?.(this.t, this.tl, false); this._resolve = null; resolve(); }
+      };
+      this.raf = requestAnimationFrame(frame);
     });
+  }
+
+  pause(silent = false) {
+    cancelAnimationFrame(this.raf);
+    const was = this.playing;
+    this.playing = false;
+    if (this._resolve) { const r = this._resolve; this._resolve = null; r(); }
+    if (was && !silent) this.onTick?.(this.t, this.tl, false);
+  }
+
+  seek(t) {
+    if (!this.tl || !this.tl.full) this.buildTimeline('full');
+    this.pause(true);
+    this.t = Math.max(0, Math.min(this.tl.total, t));
+    this.renderAt(this.t);
+    this.onTick?.(this.t, this.tl, false);
   }
 
   // Role tags under each fielder's end spot, nudged so they don't overlap.
@@ -371,17 +426,12 @@ export class Field {
         if (score === 0) break;
       }
       placed.push(best);
-      const g = el('g', { class: 'f-tag' + (p === this.you ? ' you' : '') }, L);
+      const g = el('g', { class: 'f-tag' + (p === this.you ? ' you' : '') + (this.focused && this.focused !== p ? ' dim' : ''), 'data-pos': p }, L);
       el('rect', { x: best.x - w / 2, y: best.y - th / 2, width: w, height: th, rx: th / 2, fill: ROLE_INFO[this.sit.jobs[p].role].color }, g);
       el('text', { x: best.x, y: best.y + fs * 0.36, 'text-anchor': 'middle', style: `font-size:${fs}px` }, g).textContent = txt;
     }
   }
 
-  // Jump to the end state without animating.
-  showEnd() {
-    cancelAnimationFrame(this.raf);
-    this.play('full', 1000);
-  }
 }
 
 // Short tag for a fielder's job, e.g. "Cut-off to 3B", "Backs up LF". Jobs can override with .label

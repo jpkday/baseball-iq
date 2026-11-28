@@ -10,7 +10,7 @@ const KEY = 'baseball-iq-v1';
 function load() {
   try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; }
 }
-const store = Object.assign({ pos: 'ANY', jobs: {}, dec: {}, best: 0, rounds: 0, slow: false, labels: true }, load());
+const store = Object.assign({ pos: 'ANY', jobs: {}, dec: {}, best: 0, rounds: 0, speed: 1, labels: true }, load());
 function save() { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch { /* private mode */ } }
 function record(bucket, key, ok) {
   const r = store[bucket][key] || (store[bucket][key] = { s: 0, c: 0 });
@@ -31,7 +31,19 @@ const runnersText = (r) => {
   const n = { '1B': '1st', '2B': '2nd', '3B': '3rd' };
   return (r.length === 1 ? 'Runner on ' : 'Runners on ') + r.map((b) => n[b]).join(' & ');
 };
-const speed = () => (store.slow ? 0.4 : 1);
+const CAT_COLOR = { singles: '#3ccf7a', xbh: '#ff7aa8', firstthird: '#4cc3ff', shallow: '#b58cff', bunts: '#f2b134' };
+const catName = (id) => CATEGORIES.find((c) => c.id === id).name;
+const catPill = (id) => `<span class="cat-pill" style="--c:${CAT_COLOR[id]}">${esc(catName(id))}</span>`;
+const legendHtml = () => Object.values(ROLE_INFO).map((r) => `<span><i style="background:${r.color}"></i>${r.label}</span>`).join('');
+// Broadcast-style situation card that sits in the empty foul-territory corner of the field.
+function scoreboard(sit) {
+  const el = h(`<div class="scoreboard">
+    <div class="sb-title">${catPill(sit.cat)}<h2>${esc(sit.title)}</h2></div>
+    <div class="sb-row"><span class="sb-md"></span><span class="sb-txt">${esc(sit.runnersLabel)}${sit.outsLabel ? `<small>${esc(sit.outsLabel)}</small>` : ''}</span></div>
+  </div>`);
+  el.querySelector('.sb-md').appendChild(miniDiamond({ runners: sit.runners }));
+  return el;
+}
 const roleDot = (role) => `<i style="background:${ROLE_INFO[role].color}"></i>`;
 
 function weightedPick(items, weightFn, n) {
@@ -228,24 +240,19 @@ function renderQuiz(mode) {
   }
 
   function showJob(it) {
-    const { sit, pos } = it;
-    const job = sit.jobs[pos];
+    const { sit } = it;
     const el = h(`<div class="quiz-grid">
-      <div>
-        <div class="sit-head">
-          <div class="tags">
-            <span class="tag hot">${esc(sit.runnersLabel)}</span>
-            ${sit.outsLabel ? `<span class="tag">${esc(sit.outsLabel)}</span>` : ''}
-            <span class="tag">${esc(CATEGORIES.find((c) => c.id === sit.cat).name)}</span>
-          </div>
-          <h2>${esc(sit.title)}</h2>
-        </div>
-        <div class="field-wrap"></div>
-        <div class="legend" hidden>${Object.entries(ROLE_INFO).map(([, r]) => `<span><i style="background:${r.color}"></i>${r.label}</span>`).join('')}</div>
+      <div class="field-col">
+        <div class="field-wrap big"></div>
+        <div class="legend" hidden>${legendHtml()}</div>
       </div>
       <div class="panel ask">
-        <h3>You're the <em>${esc(POS_NAMES[pos])}</em></h3>
-        <p>${it.tap ? 'Tap the spot on the field where you should go.' : 'What\'s your job on this play?'}</p>
+        <div class="playing-as">
+          <div class="sec-head"><span>Playing as</span><small>Tap a player to switch</small></div>
+          <div class="pos-row">${POSITIONS.map((p) => `<button class="pchip" data-pos="${p}" aria-pressed="${p === it.pos}">${p}</button>`).join('')}</div>
+        </div>
+        <h3>You're the <em class="who-name"></em></h3>
+        <p class="prompt"></p>
         <div class="choices"></div>
         <div class="fb-slot"></div>
       </div>
@@ -255,8 +262,35 @@ function renderQuiz(mode) {
     const choicesEl = el.querySelector('.choices');
     const fbSlot = el.querySelector('.fb-slot');
     let answered = false;
+    let exploreBox = null;
+
+    const explore = (p) => {
+      field.focus(p === it.pos ? null : p);
+      el.querySelectorAll('.pchip').forEach((c) => c.setAttribute('aria-pressed', String(c.dataset.pos === p)));
+      if (!exploreBox) return;
+      const j = sit.jobs[p];
+      exploreBox.innerHTML = `<span class="badge" style="background:${ROLE_INFO[j.role].color}">${p}</span>
+        <span><b>${esc(POS_NAMES[p])}</b> <small style="color:${ROLE_INFO[j.role].color}">${ROLE_INFO[j.role].label}</small><br>${esc(j.text)}</span>`;
+    };
+    const switchPos = (p) => {
+      if (p === it.pos) return;
+      it.pos = p;
+      it.key = `${sit.id}:${p}`;
+      it.choices = jobChoices(sit, p);
+      if (sit.jobs[p].role === 'field') it.tap = false;
+      stage.innerHTML = '';
+      if (field) { field.clear(); field = null; }
+      showJob(it);
+    };
+    el.querySelectorAll('.pchip').forEach((c) => c.addEventListener('click', () => (answered ? explore(c.dataset.pos) : switchPos(c.dataset.pos))));
+
+    const pos = it.pos;
+    const job = sit.jobs[pos];
+    el.querySelector('.who-name').textContent = POS_NAMES[pos];
+    el.querySelector('.prompt').textContent = it.tap ? 'Tap the spot on the field where you should go.' : 'What\'s your job on this play?';
 
     field = new Field(wrap, {
+      onPick: (p) => (answered ? explore(p) : switchPos(p)),
       onTap: (p) => {
         if (answered) return;
         answered = true;
@@ -272,11 +306,12 @@ function renderQuiz(mode) {
       },
     });
     field.setup(sit, { you: pos, dim: true });
+    wrap.appendChild(scoreboard(sit));
 
     const hitPromise = field.play('hit');
     if (it.tap) {
       hitPromise.then(() => {
-        if (!alive || answered) return;
+        if (!alive || answered || !field) return;
         field.tapEnabled = true;
         wrap.classList.add('tapping');
         wrap.appendChild(h('<div class="field-hint">Tap where you go</div>'));
@@ -302,16 +337,19 @@ function renderQuiz(mode) {
       finish(ok, it);
       field.setRoleColors(true);
       el.querySelector('.legend').hidden = false;
+      el.querySelector('.playing-as small').textContent = 'Tap any player to see their job';
       field.play('full');
       const fb = h(`<div class="feedback ${ok ? 'good' : 'bad'}" role="status">
         <div class="verdict">${esc(verdict)}</div>
         <p><b>${esc(POS_NAMES[pos])}:</b> ${esc(job.text)}</p>
-        ${sit.tip ? `<p class="tip">${esc(sit.tip)}</p>` : ''}
+        ${sit.tip ? `<div class="callout"><span class="callout-ico">!</span><span>${esc(sit.tip)}</span></div>` : ''}
+        <div class="explore muted">Tap any other player on the field to see their job on this play.</div>
         <div class="row"></div>
       </div>`);
+      exploreBox = fb.querySelector('.explore');
       const row = fb.querySelector('.row');
       const replay = h('<button class="btn ghost small">↻ Replay</button>');
-      replay.addEventListener('click', () => { field.setup(sit, { you: pos }); field.setRoleColors(true); field.play('full'); });
+      replay.addEventListener('click', () => { const f = field.focused; field.setup(sit, { you: pos }); field.setRoleColors(true); field.focus(f); field.play('full'); });
       row.appendChild(replay);
       fbSlot.appendChild(fb);
       nextBtn(row);
@@ -426,52 +464,99 @@ function renderPlaybook() {
   view.appendChild(el);
 }
 
+const pbFilter = { q: '', cat: 'all' };
+
 function renderSituation(id) {
   const sit = sitById(id);
   if (!sit) { location.hash = '#/playbook'; return; }
   const idx = SITUATIONS.indexOf(sit);
   const prev = SITUATIONS[idx - 1], next = SITUATIONS[idx + 1];
-  const el = h(`<div>
-    <a class="back" href="#/playbook">← Playbook</a>
-    <div class="quiz-grid">
-      <div>
-        <div class="sit-head">
-          <div class="tags">
-            <span class="tag hot">${esc(sit.runnersLabel)}</span>
-            ${sit.outsLabel ? `<span class="tag">${esc(sit.outsLabel)}</span>` : ''}
-            <span class="tag">${esc(CATEGORIES.find((c) => c.id === sit.cat).name)}</span>
-          </div>
-          <h2>${esc(sit.title)}</h2>
-        </div>
-        <div class="field-wrap"><button class="btn small primary replay">▶ Play</button></div>
-        <div class="field-controls">
-          <button class="btn small ghost toggle slow" aria-pressed="${store.slow}">🐢 Slow-mo</button>
-          <button class="btn small ghost toggle labels" aria-pressed="${store.labels}">🏷 Labels</button>
-        </div>
-        <div class="legend">${Object.values(ROLE_INFO).map((r) => `<span><i style="background:${r.color}"></i>${r.label}</span>`).join('')}</div>
-        ${sit.tip ? `<p class="tip" style="border-left:3px solid var(--accent);padding-left:10px;color:var(--muted)">${esc(sit.tip)}</p>` : ''}
+  const el = h(`<div class="pb-layout">
+    <aside class="pb-side">
+      <label class="search"><span aria-hidden="true">⌕</span><input type="search" placeholder="Search plays, runners…" value="${esc(pbFilter.q)}" aria-label="Search plays"></label>
+      <div class="filter-tabs" role="tablist">
+        <button data-cat="all">All <small>${SITUATIONS.length}</small></button>
+        ${CATEGORIES.map((c) => `<button data-cat="${c.id}">${esc(c.name)} <small>${SITUATIONS.filter((s) => s.cat === c.id).length}</small></button>`).join('')}
       </div>
-      <div>
-        <div class="jobs"></div>
-        <div class="sit-nav">
-          ${prev ? `<a class="btn ghost small" href="#/playbook/${prev.id}">← Prev</a>` : '<span></span>'}
-          ${next ? `<a class="btn ghost small" href="#/playbook/${next.id}">Next →</a>` : '<span></span>'}
+      <div class="play-list"></div>
+    </aside>
+
+    <section class="pb-main">
+      <div class="pb-bar">
+        <a class="back" href="#/playbook">← All plays</a>
+        <div class="counter">
+          <span>${idx + 1} / ${SITUATIONS.length}</span>
+          ${prev ? `<a class="nav-btn" href="#/playbook/${prev.id}" aria-label="Previous play">◀</a>` : '<span class="nav-btn off">◀</span>'}
+          ${next ? `<a class="nav-btn" href="#/playbook/${next.id}" aria-label="Next play">▶</a>` : '<span class="nav-btn off">▶</span>'}
         </div>
       </div>
-    </div>
+      <div class="field-wrap big"></div>
+      <div class="tp-slot"></div>
+      <div class="legend">${legendHtml()}</div>
+    </section>
+
+    <aside class="pb-panel">
+      <div class="panel">
+        <div class="sec-head"><span>Position focus</span><small>Tap to isolate</small></div>
+        <div class="focus-grid">
+          <button data-pos="ALL" class="all">ALL</button>
+          ${POSITIONS.map((p) => `<button data-pos="${p}">${p}</button>`).join('')}
+        </div>
+      </div>
+      <div class="panel focus-card"></div>
+      ${sit.tip ? `<div class="callout"><span class="callout-ico">!</span><span>${esc(sit.tip)}</span></div>` : ''}
+      <div class="sec-head" style="margin-top:6px"><span>All 9 assignments</span></div>
+      <div class="jobs"></div>
+    </aside>
   </div>`);
   view.appendChild(el);
+
+  // ── sidebar list ──
+  const listEl = el.querySelector('.play-list');
+  const renderList = () => {
+    const q = pbFilter.q.trim().toLowerCase();
+    const items = SITUATIONS.filter((s) => (pbFilter.cat === 'all' || s.cat === pbFilter.cat)
+      && (!q || `${s.title} ${s.runnersLabel} ${s.outsLabel || ''} ${catName(s.cat)}`.toLowerCase().includes(q)));
+    listEl.innerHTML = items.length ? items.map((s) => `<a class="play-item${s.id === sit.id ? ' active' : ''}" href="#/playbook/${s.id}">
+        <span class="pi-top">${catPill(s.cat)}<span class="num">#${SITUATIONS.indexOf(s) + 1}</span></span>
+        <b>${esc(s.title)}</b><span class="pi-sub">${esc(s.runnersLabel)}${s.outsLabel ? ' · ' + esc(s.outsLabel) : ''}</span>
+      </a>`).join('') : '<p class="empty" style="padding:12px">No plays match.</p>';
+    el.querySelectorAll('.filter-tabs button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.cat === pbFilter.cat)));
+  };
+  renderList();
+  const act = listEl.querySelector('.active');
+  if (act) listEl.scrollTop = act.offsetTop - listEl.offsetTop - listEl.clientHeight / 2 + act.clientHeight / 2;
+  el.querySelector('.search input').addEventListener('input', (e) => { pbFilter.q = e.target.value; renderList(); });
+  el.querySelectorAll('.filter-tabs button').forEach((b) => b.addEventListener('click', () => { pbFilter.cat = b.dataset.cat; renderList(); }));
+
+  // ── field + focus ──
   const jobsEl = el.querySelector('.jobs');
+  const card = el.querySelector('.focus-card');
   const rows = {};
+  let focused = store.pos !== 'ANY' ? store.pos : null;
   const select = (p) => {
-    field.highlight(p);
-    for (const k in rows) rows[k].classList.toggle('selected', k === p);
-    rows[p].scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    focused = p === 'ALL' || p === focused ? null : p;
+    applyFocus();
+    if (focused) rows[focused].scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  };
+  const applyFocus = () => {
+    field.focus(focused);
+    for (const k in rows) rows[k].classList.toggle('selected', k === focused);
+    el.querySelectorAll('.focus-grid button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.pos === (focused || 'ALL'))));
+    if (!focused) {
+      card.innerHTML = `<span class="eyebrow">Full team defense</span><h3>Pick a player</h3>
+        <p class="muted">Tap any player on the field, or a position above, to isolate that player's path and job.</p>`;
+    } else {
+      const j = sit.jobs[focused];
+      card.innerHTML = `<div class="fc-head"><span class="badge big" style="background:${ROLE_INFO[j.role].color}">${focused}</span>
+        <div><span class="eyebrow" style="color:${ROLE_INFO[j.role].color}">${ROLE_INFO[j.role].label}</span><h3>${esc(POS_NAMES[focused])}</h3></div></div>
+        <p class="fc-job">${esc(j.text)}</p>
+        <span class="fc-tag" style="--c:${ROLE_INFO[j.role].color}">${esc(shortLabel(sit, focused))}</span>`;
+    }
   };
   const field = new Field(el.querySelector('.field-wrap'), { onPick: select });
-  cleanup = () => field.clear();
-  const reset = () => { field.setup(sit, { you: store.pos !== 'ANY' ? store.pos : null }); field.setRoleColors(true); };
-  reset();
+  field.showLabels = store.labels;
+  el.querySelector('.field-wrap').appendChild(scoreboard(sit));
   for (const p of POSITIONS) {
     const j = sit.jobs[p];
     const r = h(`<button class="job"><span class="badge" style="background:${ROLE_INFO[j.role].color}">${p}</span>
@@ -480,18 +565,88 @@ function renderSituation(id) {
     rows[p] = r;
     jobsEl.appendChild(r);
   }
-  const run = () => { reset(); field.play('full', speed()); };
-  el.querySelector('.replay').addEventListener('click', run);
-  el.querySelector('.slow').addEventListener('click', (e) => {
-    store.slow = !store.slow; save(); e.currentTarget.setAttribute('aria-pressed', store.slow); run();
-  });
+  el.querySelectorAll('.focus-grid button').forEach((b) => b.addEventListener('click', () => select(b.dataset.pos)));
+
+  const setupField = () => { field.setup(sit, { you: null }); field.setRoleColors(true); field.buildTimeline('full'); applyFocus(); };
+  setupField();
+  const tp = transport(field, { onReset: setupField });
+  el.querySelector('.tp-slot').appendChild(tp.el);
+  field.seek(0);
+  const timer = setTimeout(() => field.play('full', store.speed), 400);
+  cleanup = () => { clearTimeout(timer); tp.destroy(); field.clear(); };
+}
+
+// Playback bar: phase label, scrubber, reset/step/play, speed, labels toggle.
+function transport(field, { onReset } = {}) {
+  const el = h(`<div class="transport">
+    <div class="tp-top"><span class="phase"></span><span class="kbd-hint">Space play/pause · ← → step</span></div>
+    <div class="scrub-wrap"><input type="range" class="scrub" min="0" max="1000" value="0" step="1" aria-label="Play timeline"><div class="ticks"></div></div>
+    <div class="tp-row">
+      <div class="tp-btns">
+        <button class="tp reset" title="Reset">↺<span class="lbl"> Reset</span></button>
+        <button class="tp back" title="Step back">⏮<span class="lbl"> Step</span></button>
+        <button class="tp play">▶ Play</button>
+        <button class="tp fwd" title="Step forward"><span class="lbl">Step </span>⏭</button>
+      </div>
+      <div class="tp-right">
+        <div class="seg" role="group" aria-label="Speed"><span>Speed</span>${[0.5, 1, 1.5].map((v) => `<button data-v="${v}">${v}x</button>`).join('')}</div>
+        <button class="tp labels" aria-pressed="${store.labels}" title="Show role tags">🏷<span class="lbl"> Labels</span></button>
+      </div>
+    </div>
+  </div>`);
+  const scrub = el.querySelector('.scrub'), phaseEl = el.querySelector('.phase'), playBtn = el.querySelector('.play'), ticks = el.querySelector('.ticks');
+  let tickFor = null;
+  const update = (t, tl, playing) => {
+    if (!tl || !tl.full) return;
+    if (tickFor !== tl) {
+      tickFor = tl;
+      ticks.innerHTML = tl.phases.map((p) => `<i style="left:${(p.t / tl.total) * 100}%"></i>`).join('');
+    }
+    scrub.value = Math.round((t / tl.total) * 1000);
+    scrub.style.setProperty('--p', `${(t / tl.total) * 100}%`);
+    const k = field.phaseAt(t);
+    phaseEl.innerHTML = `<b>Phase ${k + 1}</b> · ${esc(tl.phases[k].label)}`;
+    playBtn.innerHTML = playing ? '❚❚ Pause' : t >= tl.total ? '↻ Replay' : '▶ Play';
+    playBtn.classList.toggle('on', !!playing);
+  };
+  field.onTick = update;
+  const toggle = () => {
+    if (field.playing) field.pause();
+    else if (field.tl?.full && field.t > 0 && field.t < field.tl.total) { field.speed = store.speed; field.resume(); }
+    else { onReset?.(); field.play('full', store.speed); }
+  };
+  const step = (dir) => {
+    if (!field.tl?.full) field.buildTimeline('full');
+    const ph = field.tl.phases.map((p) => p.t), t = field.t;
+    const target = dir > 0 ? ph.find((x) => x > t + 5) : [...ph].reverse().find((x) => x < t - 5);
+    field.seek(target ?? (dir > 0 ? field.tl.total : 0));
+  };
+  playBtn.addEventListener('click', toggle);
+  el.querySelector('.reset').addEventListener('click', () => { onReset?.(); field.seek(0); });
+  el.querySelector('.back').addEventListener('click', () => step(-1));
+  el.querySelector('.fwd').addEventListener('click', () => step(1));
+  scrub.addEventListener('input', () => field.seek((scrub.value / 1000) * (field.tl?.total || 1)));
+  const segBtns = el.querySelectorAll('.seg button');
+  const markSpeed = () => segBtns.forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.v) === store.speed)));
+  segBtns.forEach((b) => b.addEventListener('click', () => { store.speed = Number(b.dataset.v); field.speed = store.speed; save(); markSpeed(); }));
+  markSpeed();
   el.querySelector('.labels').addEventListener('click', (e) => {
-    store.labels = !store.labels; save(); e.currentTarget.setAttribute('aria-pressed', store.labels);
+    store.labels = !store.labels; save();
+    e.currentTarget.setAttribute('aria-pressed', String(store.labels));
     field.showLabels = store.labels;
-    if (store.labels) { if (!field.playing) field.drawLabels(); } else field.layers.labels.innerHTML = '';
+    field.labelsOn = false;
+    field.layers.labels.innerHTML = '';
+    if (field.tl) field.renderAt(field.t);
+    field.focus(field.focused);
   });
-  field.showLabels = store.labels;
-  setTimeout(() => field.play('full', speed()), 350);
+  const onKey = (e) => {
+    if (e.target.closest('input:not([type=range]), textarea')) return;
+    if (e.code === 'Space') { e.preventDefault(); toggle(); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); step(1); }
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); step(-1); }
+  };
+  document.addEventListener('keydown', onKey);
+  return { el, destroy: () => { document.removeEventListener('keydown', onKey); field.onTick = null; } };
 }
 
 // ───────── cheat sheet (matrix) ─────────
